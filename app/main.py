@@ -1,4 +1,3 @@
-
 """FastAPI backend for Dellivery NDR Rescue.
 
 Judge hooks:
@@ -36,7 +35,7 @@ from app.agent import (
 )
 from app.db import Database
 from app.language import render_template
-from app.rules import hash_phone
+from app.rules import classify_safety, hash_phone
 from app.tms import TMSError, TMSClient
 
 
@@ -924,7 +923,18 @@ def eval_send_message(
 
     _require_eval_hooks()
 
+    # One message at a time per conversation.
+    with _operation_lock(f"conv:{conv_id}"):
+        return _process_message(conv_id, req)
+
+
+def _process_message(
+    conv_id: str,
+    req: EvalMessageRequest,
+) -> dict[str, Any]:
+
     row = _load_conversation_or_404(conv_id)
+    wants_stop = classify_safety(req.text) == "opt_out"
 
     # --------------------------------------------------------
     # A. RECOVER PENDING WRITES
@@ -947,13 +957,13 @@ def eval_send_message(
             _recover_pending_for_conversation(conv_id)
         )
 
-        if not recovered:
+        if not recovered and not wants_stop:
             raise HTTPException(
                 status_code=503,
                 detail="Previous shipment update is still pending",
             )
 
-        if recovery_replies:
+        if recovery_replies and not wants_stop:
             return {
                 "messages": [
                     {"text": text}
@@ -987,7 +997,13 @@ def eval_send_message(
     # C. RESPECT TERMINAL STATES
     # --------------------------------------------------------
 
-    if row.get("status") in TERMINAL_STATUSES:
+    if wants_stop and row.get("status") != "opted_out":
+        # STOP must work in every state, even after resolution.
+        row["state"]["status"] = "waiting_for_reply"
+
+    elif row.get("status") in TERMINAL_STATUSES:
+        # Stay silent, but keep the message for staff.
+        db.add_message(str(uuid.uuid4()), conv_id, "customer", req.text)
         return {"messages": []}
 
     # --------------------------------------------------------

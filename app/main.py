@@ -1241,3 +1241,24 @@ def retry_status() -> dict[str, int]:
     return {
         "pending_writes": len(db.get_pending_writes())
     }
+# ============================================================
+# 12. OPS CONSOLE & CUSTOMER CHAT ROUTER
+# ============================================================
+
+from app.ops_api import build_ops_router
+
+
+def _process_customer_message(conv_id: str, text: str) -> dict[str, Any]:
+    """Reuse the exact locked message handler used by the judge hook."""
+    with _operation_lock(f"conv:{conv_id}"):
+        return _process_message(conv_id, EvalMessageRequest(text=text))
+
+
+app.include_router(
+    build_ops_router(
+        get_db=lambda: db,
+        get_tms_client=get_tms_client,
+        start_conversation_fn=start_conversation,
+        process_customer_message_fn=_process_customer_message,
+    )
+)

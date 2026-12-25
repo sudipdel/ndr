@@ -804,6 +804,66 @@ def _phone_hash(customer: dict[str, Any]) -> str | None:
 # Bounded NDR polling
 # ---------------------------------------------------------------------
 
+def _save_polled_conversation_atomic(
+    db: Database,
+    *,
+    conv_id: str,
+    awb: str,
+    brand: str,
+    reason_code: str,
+    language: str | None,
+    status: str,
+    state: dict[str, Any],
+    tms_api_key: str,
+    phone_hash: str | None,
+    reply: str | None,
+    event_reason: str,
+    now_iso: str,
+) -> None:
+    encrypted_key = db._encrypt_api_key(tms_api_key)
+    state_json = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+    with db._connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            db._sql(
+                """
+                INSERT INTO conversations (
+                    id, awb, brand, reason_code, language, status,
+                    state_json, tms_api_key_enc, phone_hash, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """
+            ),
+            (conv_id, awb, brand, reason_code, language, status, state_json, encrypted_key, phone_hash, now_iso, now_iso),
+        )
+        if reply:
+            cursor.execute(
+                db._sql(
+                    """
+                    INSERT INTO messages (id, conversation_id, role, text, created_at)
+                    VALUES (?, ?, 'agent', ?, ?)
+                    """
+                ),
+                (str(uuid.uuid4()), conv_id, reply, now_iso),
+            )
+        cursor.execute(
+            db._sql(
+                """
+                INSERT INTO events (id, conversation_id, awb, event_type, detail, reason, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """
+            ),
+            (
+                str(uuid.uuid4()),
+                conv_id,
+                awb,
+                "POLLED_OPENING_SENT" if reply else "POLLED_CONVERSATION_CREATED",
+                reason_code,
+                event_reason,
+                now_iso,
+            ),
+        )
+
 def poll_open_ndrs(
     db: Database,
     tms: Any,
@@ -930,7 +990,8 @@ def poll_open_ndrs(
                 "waiting_for_reply",
             )
 
-            db.save_conversation(
+            _save_polled_conversation_atomic(
+                db,
                 conv_id=conv_id,
                 awb=awb,
                 brand=shipment["brand"],
@@ -940,30 +1001,12 @@ def poll_open_ndrs(
                 state=state,
                 tms_api_key=tms_api_key,
                 phone_hash=phone_hash,
-            )
-
-            if reply:
-                db.add_message(
-                    str(uuid.uuid4()),
-                    conv_id,
-                    "agent",
-                    reply,
-                )
-
-            db.add_event(
-                str(uuid.uuid4()),
-                conv_id,
-                awb,
-                (
-                    "POLLED_OPENING_SENT"
-                    if reply
-                    else "POLLED_CONVERSATION_CREATED"
-                ),
-                detail=shipment["reason_code"],
-                reason=(
+                reply=reply,
+                event_reason=(
                     result.get("reason")
                     or "started by bounded NDR poll batch"
                 ),
+                now_iso=_iso(_utcnow()),
             )
 
             summary["started"] += 1

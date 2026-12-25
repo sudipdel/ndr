@@ -777,6 +777,14 @@ def parse_address(text: str) -> dict:
             + " "
             + body[end:]
         )
+    elif invalid_pincode:
+    # Remove an unlabelled trailing invalid pincode,
+    # such as ", 40002", without removing an embedded number.
+     body = re.sub(
+        rf"(?:,\s*|\s+){re.escape(invalid_pincode)}\s*$",
+        "",
+        body,
+    )
 
     body = body.strip(" ,.\t\n")
 

@@ -427,3 +427,42 @@ def test_empty_and_invalid_input():
         "pincode": None,
         "invalid_pincode": None,
     }
+def test_unlabelled_trailing_invalid_pincode_preserves_landmark():
+
+    result = parse_address(
+        "House no is missing. Full address: "
+        "Flat 302, Shanti Apartments, Sector 21, "
+        "landmark Government school, 40002"
+    )
+
+    assert result["line1"] == (
+        "Flat 302, Shanti Apartments, Sector 21"
+    )
+
+    assert result["landmark"] == "Government school"
+
+    assert result["pincode"] is None
+
+    assert result["invalid_pincode"] == "40002"
+
+
+def test_house_number_inside_address_is_preserved():
+
+    result = parse_address(
+        "House 1701, Park Street, Kolkata"
+    )
+
+    assert "1701" in (result["line1"] or "")
+
+
+def test_trailing_invalid_pincode_does_not_remove_house_number():
+
+    result = parse_address(
+        "House 1701, Park Street, Kolkata, 40002"
+    )
+
+    assert "1701" in (result["line1"] or "")
+
+    assert "Park Street" in (result["line1"] or "")
+
+    assert result["invalid_pincode"] == "40002"

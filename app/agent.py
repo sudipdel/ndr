@@ -416,6 +416,44 @@ _CLOSE_MESSAGES = {
     "tamil": "எங்களைத் தொடர்பு கொண்டதற்கு நன்றி. உங்கள் நாள் இனிதாக அமையட்டும்!",
 }
 
+_DETAIL_PROMPTS = {
+    "sunday": {
+        "english": "Deliveries are not available on Sundays. Please share another day within the next 3 days (Monday to Saturday).",
+        "hinglish": "Sunday ko delivery nahi hoti hai. Please aaj se 3 din ke andar koi aur din batayein (Monday se Saturday).",
+        "hindi": "रविवार को डिलीवरी उपलब्ध नहीं है। कृपया अगले 3 दिनों के भीतर (सोमवार से शनिवार) कोई अन्य दिन बताएं।",
+        "tamil": "ஞாயிற்றுக்கிழமை டெலிவரி இல்லை. அடுத்த 3 நாட்களுக்குள் (திங்கள் முதல் சனி வரை) வேறு ஒரு நாளைக் கூறவும்.",
+    },
+    "out_of_range": {
+        "english": "I can only schedule a re-attempt within the next 3 days (excluding Sunday). Please share an earlier date.",
+        "hinglish": "Re-attempt sirf aaj se 3 din ke andar (Sunday chhodkar) schedule ho sakta hai. Please koi pehle ka din batayein.",
+        "hindi": "री-अटेम्प्ट केवल अगले 3 दिनों के भीतर (रविवार छोड़कर) शेड्यूल हो सकता है। कृपया पहले का कोई दिन बताएं।",
+        "tamil": "அடுத்த 3 நாட்களுக்குள் (ஞாயிறு தவிர) மட்டுமே மறு முயற்சியை பதிவு செய்ய முடியும். தயவுசெய்து அதற்குள் ஒரு நாளைக் கூறவும்.",
+    },
+    "ask_date": {
+        "english": "Which delivery day within the next 3 days (excluding Sunday) works best for you?",
+        "hinglish": "Aaj se 3 din ke andar (Sunday chhodkar) kaunsa din aapke liye theek rahega?",
+        "hindi": "अगले 3 दिनों के भीतर (रविवार छोड़कर) कौन सा दिन आपके लिए ठीक रहेगा?",
+        "tamil": "அடுத்த 3 நாட்களுக்குள் (ஞாயிறு தவிர) எந்த நாள் உங்களுக்கு வசதியாக இருக்கும்?",
+    },
+    "ask_slot": {
+        "english": "Which time slot works best for you: morning, afternoon, or evening?",
+        "hinglish": "Please batayein kaunsa time slot theek rahega: morning (subah), afternoon (dopahar), ya evening (shaam)?",
+        "hindi": "कृपया बताएं कौन सा समय स्लॉट ठीक रहेगा: सुबह, दोपहर या शाम?",
+        "tamil": "எந்த நேர ஸ்லாட் உங்களுக்கு வசதியாக இருக்கும்: காலை, மதியம் அல்லது மாலை?",
+    },
+    "ask_pincode": {
+        "english": "I still need a valid 6-digit pincode to update your address. Please send just the 6-digit pincode.",
+        "hinglish": "Address update karne ke liye 6-digit pincode chahiye. Please sirf apna 6-digit pincode bhej dein.",
+        "hindi": "पता अपडेट करने के लिए 6 अंकों का पिनकोड आवश्यक है। कृपया केवल अपना 6 अंकों का पिनकोड भेजें।",
+        "tamil": "முகவரியை மாற்ற 6 இலக்க பின்கோடு தேவை. தயவுசெய்து 6 இலக்க பின்கோடை மட்டும் அனுப்பவும்.",
+    },
+    "ask_address": {
+        "english": "I still need your complete delivery address. Please share your house/flat number, landmark, and 6-digit pincode.",
+        "hinglish": "Address update karne ke liye poora pata chahiye. Please house/flat number, landmark aur 6-digit pincode bhej dein.",
+        "hindi": "पता अपडेट करने के लिए पूरा पता चाहिए। कृपया मकान/फ्लैट नंबर, लैंडमार्क और 6 अंकों का पिनकोड भेजें।",
+        "tamil": "முகவரியை மாற்ற முழு முகவரி தேவை. வீட்டு/பிளாட் எண், அடையாள இடம் மற்றும் 6 இலக்க பின்கோடை அனுப்பவும்.",
+    },
+}
 
 # ============================================================
 # 4. STANDARD RESULT
@@ -1575,17 +1613,17 @@ def handle_message(
         today=today,
     )
 
-    if parsed.get("error") in (
-        "sunday",
-        "out_of_range",
-    ):
-
+    error = parsed.get("error")
+    if error in ("sunday", "out_of_range"):
+        previous_draft = dict(updated.get("draft") or {})
+        previous_draft["awaiting"] = "date"
+        updated["draft"] = previous_draft
         updated["status"] = "waiting_for_details"
 
         return _result(
-            render_template(language, "ask_delivery_date"),
+            _DETAIL_PROMPTS[error][language],
             updated,
-            reason=f"invalid reattempt date: {parsed['error']}",
+            reason=f"invalid reattempt date: {error}",
         )
 
     # Explicit request to reschedule without a date or slot.
@@ -1644,20 +1682,19 @@ def handle_message(
         updated["draft"] = {
             "date": draft_date,
             "slot": draft_slot,
+            "awaiting": "date" if not draft_date else "slot",
         }
-
         updated["status"] = "waiting_for_details"
 
         if not draft_date:
-
             return _result(
-                render_template(language, "ask_delivery_date"),
+                _DETAIL_PROMPTS["ask_date"][language],
                 updated,
                 reason="reattempt time slot missing date",
             )
 
         return _result(
-            render_template(language, "ask_time_slot"),
+            _DETAIL_PROMPTS["ask_slot"][language],
             updated,
             reason="reattempt date received; time slot required",
         )
@@ -1678,13 +1715,28 @@ def handle_message(
             "unclear customer intent after two clarification attempts",
         )
 
+    draft = updated.get("draft") or {}
+
+    if updated.get("status") == "waiting_for_details":
+        if draft.get("awaiting_pincode"):
+            prompt = _DETAIL_PROMPTS["ask_pincode"][language]
+            reason = "unclear reply while awaiting pincode; repeated single question"
+        elif draft.get("awaiting") == "date":
+            prompt = _DETAIL_PROMPTS["ask_date"][language]
+            reason = "unclear reply while awaiting date; repeated single question"
+        elif draft.get("awaiting") == "slot":
+            prompt = _DETAIL_PROMPTS["ask_slot"][language]
+            reason = "unclear reply while awaiting time slot; repeated single question"
+        else:
+            prompt = _DETAIL_PROMPTS["ask_address"][language]
+            reason = "unclear reply while awaiting address; repeated single question"
+
+        return _result(prompt, updated, reason=reason)
+
     updated["status"] = "waiting_for_reply"
 
     return _result(
-        render_template(
-            language,
-            "clarification",
-        ),
+        render_template(language, "clarification"),
         updated,
         reason="unclear intent; requested clarification",
     )

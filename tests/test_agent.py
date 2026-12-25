@@ -1,4 +1,3 @@
-
 """
 Dellivery NDR Rescue - Conversation Agent Tests
 
@@ -955,3 +954,33 @@ def test_conv140_pincode_correction_preserves_original_address():
     )
 
     assert r3["tms_action"]["body"]["pincode"] == "400021"
+def test_sunday_reply_is_descriptive_and_repeats_single_date_question():
+    state = _start(pref="en")
+
+    # Saturday -> "tomorrow" is Sunday
+    r1 = handle_message(state, "tomorrow morning", today=SATURDAY)
+    assert r1["tms_action"] is None
+    assert r1["state"]["status"] == "waiting_for_details"
+    assert r1["state"]["draft"]["awaiting"] == "date"
+    assert "sunday" in r1["reply"].lower()
+
+    # Replying "yup" while waiting for a date repeats just the date question
+    r2 = handle_message(r1["state"], "yup", today=SATURDAY)
+    assert r2["tms_action"] is None
+    assert r2["state"]["status"] == "waiting_for_details"
+    assert "day" in r2["reply"].lower() or "date" in r2["reply"].lower()
+    assert "time slot" not in r2["reply"].lower()
+
+
+def test_unclear_reply_while_awaiting_slot_repeats_slot_question():
+    state = _start(pref="en")
+
+    r1 = handle_message(state, "tomorrow", today=MONDAY)
+    assert r1["state"]["status"] == "waiting_for_details"
+    assert r1["state"]["draft"]["awaiting"] == "slot"
+    assert "morning" in r1["reply"].lower()
+
+    r2 = handle_message(r1["state"], "yup", today=MONDAY)
+    assert r2["tms_action"] is None
+    assert r2["state"]["status"] == "waiting_for_details"
+    assert "morning" in r2["reply"].lower()

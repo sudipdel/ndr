@@ -1262,3 +1262,25 @@ app.include_router(
         process_customer_message_fn=_process_customer_message,
     )
 )
+
+from pathlib import Path
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/")
+def home():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/ops")
+def ops_page():
+    return FileResponse(STATIC_DIR / "ops.html")
+
+
+@app.get("/chat/{conv_id}")
+def chat_page(conv_id: str):
+    return FileResponse(STATIC_DIR / "chat.html")

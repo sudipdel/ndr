@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dellivery NDR Rescue</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>Dellivery NDR Rescue</h1>
+      <p>Fast delivery support in English, Hinglish, Hindi &amp; Tamil</p>
+    </header>
+
+    <section class="grid">
+      <!-- Customer entry -->
+      <div class="card">
+        <h2>Customer Support Chat</h2>
+        <p>Open your delivery chat using the conversation ID from your message link. No account needed.</p>
+        <form id="chat-open-form" class="stack" novalidate>
+          <input id="conv-id" type="text" placeholder="Enter Conversation ID" autocomplete="off" required>
+          <div id="chat-err" class="msg error" hidden></div>
+          <button type="submit" class="btn">Open My Chat</button>
+        </form>
+      </div>
+
+      <!-- Staff gateway (format check in JS, real auth on server) -->
+      <div class="card">
+        <h2>Operations Staff Sign In</h2>
+        <p>Authorised staff only. Unlisted emails or wrong passwords will not open the console.</p>
+        <form id="staff-login-form" class="stack" novalidate>
+          <input id="staff-email" type="email" placeholder="Staff email" autocomplete="username" required>
+          <input id="staff-password" type="password" placeholder="Password" autocomplete="current-password" required>
+          <div id="staff-err" class="msg error" hidden></div>
+          <button id="staff-btn" type="submit" class="btn secondary">Sign In to Ops Console</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

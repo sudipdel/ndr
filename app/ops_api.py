@@ -391,6 +391,77 @@ def build_ops_router(
             reason=f"staff released ({email})",
         )
         return {"ok": True, "status": "waiting_for_reply"}
+    @router.post("/api/ops/conversations/{conv_id}/pending")
+    def ops_mark_pending(conv_id: str, request: Request) -> dict[str, Any]:
+        email = require_ops_user(request)
+        db = get_db()
+        conv = db.get_conversation(conv_id)
+        if conv is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if conv["status"] == "opted_out":
+            raise HTTPException(
+                status_code=409,
+                detail="Customer has opted out and cannot be changed",
+            )
+
+        state = dict(conv["state"])
+        state["status"] = "handed_to_staff"
+        state["taken_over_by"] = email
+        db.save_conversation(
+            conv_id=conv_id,
+            awb=conv["awb"],
+            brand=conv.get("brand"),
+            reason_code=conv.get("reason_code"),
+            language=state.get("language"),
+            status="handed_to_staff",
+            state=state,
+            phone_hash=conv.get("phone_hash"),
+        )
+        db.add_event(
+            str(uuid.uuid4()),
+            conv_id,
+            conv["awb"],
+            "MARKED_PENDING",
+            detail="issue pending staff follow-up",
+            reason=f"staff marked pending ({email})",
+        )
+        return {"ok": True, "status": "handed_to_staff"}
+
+    @router.post("/api/ops/conversations/{conv_id}/resolve")
+    def ops_mark_resolved(conv_id: str, request: Request) -> dict[str, Any]:
+        email = require_ops_user(request)
+        db = get_db()
+        conv = db.get_conversation(conv_id)
+        if conv is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if conv["status"] == "opted_out":
+            raise HTTPException(
+                status_code=409,
+                detail="Customer has opted out and cannot be changed",
+            )
+
+        state = dict(conv["state"])
+        state["status"] = "resolved"
+        state["resolved_by"] = email
+        db.save_conversation(
+            conv_id=conv_id,
+            awb=conv["awb"],
+            brand=conv.get("brand"),
+            reason_code=conv.get("reason_code"),
+            language=state.get("language"),
+            status="resolved",
+            state=state,
+            phone_hash=conv.get("phone_hash"),
+        )
+        db.add_event(
+            str(uuid.uuid4()),
+            conv_id,
+            conv["awb"],
+            "HUMAN_RESOLVED",
+            detail="issue marked resolved",
+            reason=f"staff resolved ({email})",
+        )
+        return {"ok": True, "status": "resolved"}
 
     @router.post("/api/ops/conversations/{conv_id}/reply")
     def ops_manual_reply(conv_id: str, req: OpsReplyRequest, request: Request) -> dict[str, Any]:

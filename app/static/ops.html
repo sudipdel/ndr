@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dellivery NDR Rescue — Ops Console</title>
+  <link rel="stylesheet" href="/static/ops.css?v=2">
+</head>
+<body>
+  <!-- Login View -->
+  <section id="login-view" class="login-wrap" hidden>
+    <div class="login-card">
+      <h1>Dellivery NDR Rescue</h1>
+      <p class="subtitle">Ops Console — authorised staff only</p>
+      <div id="login-error" class="banner error" hidden></div>
+      <form id="login-form">
+        <label>
+          Email
+          <input id="login-email" type="email" autocomplete="username" required placeholder="ops@example.com">
+        </label>
+        <label>
+          Password
+          <input id="login-password" type="password" autocomplete="current-password" required placeholder="Enter password">
+        </label>
+        <button id="login-btn" type="submit" class="btn primary full">Sign in</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Main Console View -->
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div>
+        <h1>NDR Rescue Ops Console</h1>
+        <p id="user-email" class="subtitle"></p>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-guidelines" class="btn" type="button">Do's &amp; Don'ts</button>
+        <button id="refresh-btn" class="btn" type="button">Refresh</button>
+        <button id="logout-btn" class="btn" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <div id="app-error" class="banner error" hidden></div>
+    <div id="app-info" class="banner info" hidden></div>
+
+    <!-- Metrics -->
+    <section class="metrics-grid">
+      <div class="metric-card"><span class="label">Contacted</span><strong id="m-contacted">0</strong></div>
+      <div class="metric-card"><span class="label">Resolved</span><strong id="m-resolved">0</strong></div>
+      <div class="metric-card"><span class="label">Rescued %</span><strong id="m-rescued">0%</strong></div>
+      <div class="metric-card"><span class="label">Median Resolve Time</span><strong id="m-ttr">0m</strong></div>
+      <div class="metric-card small"><span class="label">Handed to Staff</span><strong id="m-staff">0</strong></div>
+      <div class="metric-card small"><span class="label">Opted Out</span><strong id="m-optout">0</strong></div>
+      <div class="metric-card small"><span class="label">Pending Writes</span><strong id="m-pending">0</strong></div>
+    </section>
+
+    <!-- Filters & bounded poll -->
+    <section class="toolbar">
+      <div class="filters">
+        <input id="f-q" type="search" placeholder="Search AWB...">
+        <select id="f-status"><option value="">All statuses</option></select>
+        <select id="f-brand"><option value="">All brands</option></select>
+        <select id="f-reason"><option value="">All reasons</option></select>
+        <select id="f-language"><option value="">All languages</option></select>
+        <button id="apply-filters" class="btn" type="button">Filter</button>
+      </div>
+
+      <form id="poll-form" class="poll-form">
+        <input id="poll-key" type="password" placeholder="TMS API key" autocomplete="off" required>
+        <input id="poll-limit" type="number" min="1" max="50" value="5" aria-label="Poll limit">
+        <button id="poll-btn" class="btn primary" type="submit">Poll batch</button>
+      </form>
+    </section>
+
+    <!-- Split Workspace -->
+    <main class="workspace">
+      <aside class="list-pane">
+        <div class="pane-head">Conversations (<span id="list-count">0</span>)</div>
+        <div id="conv-list" class="conv-list"></div>
+      </aside>
+
+      <section class="detail-pane">
+        <div id="detail-empty" class="empty-state">Select a conversation to inspect the chat and timeline.</div>
+
+        <div id="detail-content" hidden>
+          <div class="detail-head">
+            <div>
+              <h2 id="d-awb">AWB</h2>
+              <p id="d-meta" class="subtitle"></p>
+            </div>
+            <div class="detail-actions">
+              <a id="d-chat-link" class="btn" target="_blank" rel="noopener">Open Chat ↗</a>
+              <button id="btn-takeover" class="btn warn" type="button">Take over</button>
+              <button id="btn-pending" class="btn" type="button">Mark Pending</button>
+              <button id="btn-resolve" class="btn primary" type="button">Mark Resolved</button>
+              <button id="btn-release" class="btn" type="button">Release</button>
+              <button id="btn-remind" class="btn" type="button">Send reminder now</button>
+            </div>
+          </div>
+
+          <div class="detail-grid">
+            <div class="panel">
+              <h3>Conversation</h3>
+              <div id="d-messages" class="chat-box"></div>
+              <form id="reply-form" class="reply-form">
+                <input id="reply-input" type="text" maxlength="4000" placeholder="Send manual staff reply...">
+                <button id="reply-btn" class="btn primary" type="submit">Send</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <h3>Timeline (Why did the bot do this?)</h3>
+              <div id="d-events" class="timeline-box"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Staff Do's & Don'ts Popup -->
+  <div id="guidelines-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="guidelines-title">
+      <div class="modal-head">
+        <h2 id="guidelines-title">Staff Do's &amp; Don'ts</h2>
+        <button id="btn-guidelines-close" class="btn modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="guideline-col">
+          <h3>Do's</h3>
+          <ul>
+            <li>Take over quickly when a customer asks for help or looks stuck.</li>
+            <li>Mark <strong>Pending</strong> when waiting on courier, warehouse, or callback confirmation.</li>
+            <li>Mark <strong>Resolved</strong> only after the issue is actually handled or confirmed.</li>
+            <li>Reply clearly, politely, and in the customer's language whenever possible.</li>
+            <li>Keep notes accurate — every status override is logged in the timeline.</li>
+          </ul>
+        </div>
+
+        <div class="guideline-col">
+          <h3>Don'ts</h3>
+          <ul>
+            <li>Never promise refunds, discounts, or waivers you aren't authorised to give.</li>
+            <li>Never contact or override a conversation marked <strong>Opted Out</strong> (<code>STOP</code>).</li>
+            <li>Never tell a customer delivery is confirmed while a TMS write is still pending.</li>
+            <li>Never paste API keys, passwords, or private customer data into chat replies.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <p class="service-note">
+          Our duty is to give the best service. Because of that, our staff may take liberties to resolve customer issues smoothly — while always respecting safety and opt-out rules.
+        </p>
+        <button id="btn-guidelines-ok" class="btn primary" type="button">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/ops.js?v=2"></script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delivery Support Chat</title>
+  <link rel="stylesheet" href="/static/chat.css?v=3">
+</head>
+<body>
+  <main class="chat-shell">
+    <header class="chat-header">
+      <div>
+        <h1 id="brand-name">Dellivery Support</h1>
+        <p id="shipment-meta" class="meta">Loading shipment...</p>
+      </div>
+      <div class="header-right">
+        <button id="tips-btn" type="button" class="tips-btn">Tips</button>
+        <span id="status-pill" class="pill">...</span>
+      </div>
+    </header>
+
+    <div id="error-banner" class="banner error" hidden></div>
+    <div id="info-banner" class="banner info" hidden></div>
+
+    <section id="messages" class="messages" aria-live="polite"></section>
+
+    <div id="quick-actions" class="quick-actions" hidden>
+      <button id="human-btn" type="button" class="quick-btn">Need human support</button>
+    </div>
+
+    <form id="chat-form" class="composer">
+      <input
+        id="message-input"
+        type="text"
+        maxlength="4000"
+        autocomplete="off"
+        placeholder="Type your message (English, Hinglish, Hindi, Tamil)..."
+        disabled
+      >
+      <button id="send-btn" type="submit" disabled>Send</button>
+    </form>
+  </main>
+
+  <div id="tips-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tips-title">
+      <div class="modal-head">
+        <h2 id="tips-title">Delivery Chat — Do's &amp; Don'ts</h2>
+        <button id="tips-close" type="button" class="tips-close" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <h3>Do's</h3>
+        <ul>
+          <li>Reply clearly with your preferred delivery date and slot (morning, afternoon, or evening).</li>
+          <li>You can chat in English, Hinglish, Hindi, or Tamil.</li>
+          <li>Tap <strong>Need human support</strong> anytime if you'd like a specialist to help.</li>
+          <li>Reply <strong>STOP</strong> anytime to opt out of updates for this shipment.</li>
+        </ul>
+
+        <h3>Don'ts</h3>
+        <ul>
+          <li>Never share OTPs, UPI PINs, passwords, or card details in this chat.</li>
+          <li>Don't assume a change is confirmed until the status shows <strong>RESOLVED</strong>.</li>
+        </ul>
+      </div>
+
+      <div class="modal-foot">
+        <p class="service-note">
+          Our duty is to give you the best delivery support. If needed, our staff may step in directly to help resolve your issue smoothly.
+        </p>
+        <button id="tips-ok" type="button" class="tips-ok">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/chat.js?v=3"></script>
+</body>
+</html>

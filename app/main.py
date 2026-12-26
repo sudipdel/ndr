@@ -937,7 +937,12 @@ def _process_message(
     wants_stop = classify_safety(req.text) == "opt_out"
 
     # An opted-out chat stays silent, even while the TMS opt-out is pending.
-    if row.get("status") == "opted_out":
+    phone_hash = row.get("phone_hash")
+
+    # Also covers older chats of a customer who opted out in another one.
+    if row.get("status") == "opted_out" or (
+        phone_hash and db.is_opted_out(phone_hash) and not wants_stop
+    ):
         db.add_message(str(uuid.uuid4()), conv_id, "customer", req.text)
         return {"messages": []}
 

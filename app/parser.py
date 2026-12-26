@@ -116,15 +116,15 @@ _FUTURE_DURATION_PATTERNS = [
 SLOT_PATTERNS = [
     (
         "morning",
-        ("morning", "subah", "सुबह", "காலை"),
+        ("morning", "morn", "mrng", "subah", "subhah", "subha", "subh", "savere", "सुबह", "காலை"),
     ),
     (
         "afternoon",
-        ("afternoon", "dopahar", "दोपहर", "மதியம்"),
+        ("afternoon", "aft", "dopahar", "dopehar", "dophr", "duphar", "दोपहर", "மதியம்"),
     ),
     (
         "evening",
-        ("evening", "shaam", "sham", "शाम", "மாலை"),
+        ("evening", "eve", "evng", "shaam", "sham", "shyam", "शाम", "மாலை"),
     ),
 ]
 

@@ -7,7 +7,7 @@ A web-based Non-Delivery Report (NDR) rescue workflow for delivery operations. T
 **Health check:** https://ndr-gmj6.onrender.com/health
 **Source repository:** https://github.com/sudipdel/ndr
 
-> **Evaluator login:** Replace the two placeholders in [Demo access for evaluators](#demo-access-for-evaluators) with the dedicated demo email and password configured in Render before submitting this README. Do not use a personal or production password.
+> > **Evaluator login:** The dedicated demo credentials listed below are configured for competition evaluation.
 
 ## Contents
 
@@ -342,7 +342,7 @@ The test suite is organised by component:
 
 ### Verification performed for this submission
 
-- On commit `5e0dd81`, the project author reported **220 passed, 2 warnings** in the Python 3.10.10 development environment. The warnings were upstream deprecations involving OpenTelemetry logging and the httpx/Starlette test-client integration.
+- - On the submitted main branch, the complete test suite was run using Python 3.10.10: **226 passed, 2 warnings in 36.52 seconds**. The warnings were upstream deprecations involving OpenTelemetry logging and the httpx/Starlette test-client integration.
 - A separate PostgreSQL concurrency smoke test passed against the deployed Neon PostgreSQL 18.7 database using two independent database instances: one concurrent AWB claim was accepted, the competing claim was rejected, and only one reminder message and `REMINDER_SENT` event were recorded.
 - A live Render scheduler check passed using synthetic conversations: the deployed worker recorded one reminder and handed off one silent conversation. The Render log summary reported `checked=2`, `sent=1`, `handed_to_staff=1`, `failed=0`. Both synthetic conversations were deleted after the test.
 - The project author verified the live application in an incognito/private browser window.

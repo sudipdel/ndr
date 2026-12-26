@@ -936,6 +936,11 @@ def _process_message(
     row = _load_conversation_or_404(conv_id)
     wants_stop = classify_safety(req.text) == "opt_out"
 
+    # An opted-out chat stays silent, even while the TMS opt-out is pending.
+    if row.get("status") == "opted_out":
+        db.add_message(str(uuid.uuid4()), conv_id, "customer", req.text)
+        return {"messages": []}
+
     # --------------------------------------------------------
     # A. RECOVER PENDING WRITES
     # --------------------------------------------------------

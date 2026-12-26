@@ -1,4 +1,3 @@
-
 """FastAPI integration tests for Dellivery NDR Rescue."""
 
 from __future__ import annotations
@@ -778,6 +777,12 @@ def test_opt_out_confirmed_once_while_tms_write_is_pending(backend):
     assert first.status_code == 200
     assert first.json()["messages"] == [{"text": "You have been unsubscribed."}]
     assert len(db.get_pending_writes(conv_id)) == 1
+
+    tms.write_errors.append(TMSError(503, "still failing"))
+    waiting = send_message(client, conv_id, "hello")
+    assert waiting.status_code == 200
+    assert waiting.json()["messages"] == []
+    tms.write_errors.clear()
 
     # The background worker finishes the write without repeating the message.
     assert main.retry_pending_writes_once() == 1

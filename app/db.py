@@ -35,6 +35,10 @@ def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+class DuplicateAWBError(ValueError):
+    """Raised when a new conversation tries to claim an AWB already in use."""
+
+
 class Database:
     """SQLite/PostgreSQL database adapter with transactional write helpers."""
 
@@ -233,6 +237,12 @@ class Database:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )""",
+            """CREATE TABLE IF NOT EXISTS conversation_awb_claims (
+                awb TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL UNIQUE
+                    REFERENCES conversations(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL
+            )""",
             """CREATE TABLE IF NOT EXISTS messages (
                 id TEXT PRIMARY KEY,
                 conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -289,6 +299,20 @@ class Database:
         for statement in indexes:
             self._execute(statement)
 
+        # Backfill one deterministic owner for every AWB already in the
+        # database. Older databases may contain duplicates; preserve those
+        # conversation records and let the oldest record own future claims.
+        existing_conversations = self._fetchall(
+            "SELECT awb, id, created_at FROM conversations "
+            "ORDER BY created_at ASC, id ASC"
+        )
+        for row in existing_conversations:
+            self._execute(
+                "INSERT INTO conversation_awb_claims (awb, conversation_id, created_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(awb) DO NOTHING",
+                (row["awb"], row["id"], row["created_at"]),
+            )
+
         self._migrate_legacy_api_keys()
 
     def _migrate_legacy_api_keys(self) -> None:
@@ -333,29 +357,90 @@ class Database:
         state: dict,
         tms_api_key: str | None = None,
         phone_hash: str | None = None,
+        enforce_awb_unique: bool = True,
     ) -> None:
         now = _utcnow()
         encrypted_key = self._encrypt_api_key(tms_api_key)
         state_json = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
-        self._execute(
-            """INSERT INTO conversations (
-                id, awb, brand, reason_code, language, status, state_json,
-                tms_api_key_enc, phone_hash, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                language = excluded.language,
-                status = excluded.status,
-                state_json = excluded.state_json,
-                updated_at = excluded.updated_at,
-                tms_api_key_enc = COALESCE(
-                    excluded.tms_api_key_enc, conversations.tms_api_key_enc
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                self._sql("SELECT awb FROM conversations WHERE id = ?"),
+                (conv_id,),
+            )
+            existing = self._row_dict(cursor, cursor.fetchone())
+
+            is_new_conversation = existing is None and enforce_awb_unique
+            if existing is not None and existing["awb"] != awb:
+                raise ValueError("A conversation's AWB cannot be changed")
+
+            cursor.execute(
+                self._sql(
+                    """INSERT INTO conversations (
+                        id, awb, brand, reason_code, language, status, state_json,
+                        tms_api_key_enc, phone_hash, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        language = excluded.language,
+                        status = excluded.status,
+                        state_json = excluded.state_json,
+                        updated_at = excluded.updated_at,
+                        tms_api_key_enc = COALESCE(
+                            excluded.tms_api_key_enc, conversations.tms_api_key_enc
+                        ),
+                        phone_hash = COALESCE(excluded.phone_hash, conversations.phone_hash)"""
                 ),
-                phone_hash = COALESCE(excluded.phone_hash, conversations.phone_hash)""",
-            (
-                conv_id, awb, brand, reason_code, language, status, state_json,
-                encrypted_key, phone_hash, now, now,
+                (
+                    conv_id, awb, brand, reason_code, language, status, state_json,
+                    encrypted_key, phone_hash, now, now,
+                ),
+            )
+            if is_new_conversation:
+                # Insert the conversation first so the AWB claim's foreign
+                # key is valid; any claim conflict rolls this insert back.
+                self._claim_awb_in_transaction(
+                    cursor,
+                    awb=awb,
+                    conv_id=conv_id,
+                    created_at=now,
+                )
+
+    def _claim_awb_in_transaction(
+        self,
+        cursor: Any,
+        *,
+        awb: str,
+        conv_id: str,
+        created_at: str,
+    ) -> None:
+        """Atomically reserve an AWB inside the caller's transaction."""
+        cursor.execute(
+            self._sql(
+                "INSERT INTO conversation_awb_claims (awb, conversation_id, created_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(awb) DO NOTHING"
             ),
+            (awb, conv_id, created_at),
         )
+        cursor.execute(
+            self._sql(
+                "SELECT conversation_id FROM conversation_awb_claims WHERE awb = ?"
+            ),
+            (awb,),
+        )
+        claim = self._row_dict(cursor, cursor.fetchone())
+        if claim is None or claim["conversation_id"] != conv_id:
+            raise DuplicateAWBError(
+                f"A conversation already exists for AWB {awb!r}"
+            )
+
+    def get_conversation_by_awb(self, awb: str) -> dict[str, Any] | None:
+        """Return the oldest conversation for an AWB, including legacy duplicates."""
+        row = self._fetchone(
+            "SELECT id FROM conversations WHERE awb = ? "
+            "ORDER BY created_at ASC, id ASC LIMIT 1",
+            (awb,),
+        )
+        return self.get_conversation(row["id"]) if row else None
 
     def get_conversation(self, conv_id: str) -> dict[str, Any] | None:
         row = self._fetchone(

@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 import os
 import re
 import threading
+import time
 import uuid
 
 from typing import Any
@@ -37,6 +38,7 @@ from app.db import Database
 from app.language import render_template
 from app.rules import classify_safety, hash_phone
 from app.tms import TMSError, TMSClient
+from app.worker import process_due_reminders
 
 
 # ============================================================
@@ -51,6 +53,22 @@ TMS_BASE_URL = os.getenv(
 RETRY_INTERVAL_SECONDS = max(
     5,
     int(os.getenv("WRITE_RETRY_INTERVAL_SECONDS", "15")),
+)
+REMINDER_WORKER_INTERVAL_SECONDS = max(
+    10,
+    int(os.getenv("REMINDER_WORKER_INTERVAL_SECONDS", "30")),
+)
+REMINDER_DELAY_MINUTES = max(
+    1,
+    int(os.getenv("REMINDER_DELAY_MINUTES", "30")),
+)
+NO_REPLY_HANDOFF_DELAY_MINUTES = max(
+    1,
+    int(os.getenv("NO_REPLY_HANDOFF_DELAY_MINUTES", "60")),
+)
+REMINDER_BATCH_SIZE = min(
+    500,
+    max(1, int(os.getenv("REMINDER_BATCH_SIZE", "100"))),
 )
 
 @asynccontextmanager
@@ -672,17 +690,48 @@ def _recover_pending_for_conversation(
 # ============================================================
 
 def _retry_worker_loop() -> None:
-
+    last_reminder_run = 0.0
     while not _retry_stop.wait(RETRY_INTERVAL_SECONDS):
+        if _enabled("ENABLE_WRITE_RETRY_WORKER", "true"):
+            try:
+                retry_pending_writes_once()
+            except Exception:
+                logger.error(
+                    "pending_write_worker_error",
+                    exc_info=True,
+                )
 
-        try:
-            retry_pending_writes_once()
-
-        except Exception:
-            logger.error(
-                "pending_write_worker_error",
-                exc_info=True,
-            )
+        now = time.monotonic()
+        if (
+            _enabled("ENABLE_REMINDER_WORKER", "true")
+            and now - last_reminder_run >= REMINDER_WORKER_INTERVAL_SECONDS
+        ):
+            try:
+                summary = process_due_reminders(
+                    db,
+                    reminder_delay_minutes=REMINDER_DELAY_MINUTES,
+                    handoff_delay_minutes=NO_REPLY_HANDOFF_DELAY_MINUTES,
+                    batch_size=REMINDER_BATCH_SIZE,
+                )
+                if (
+                    summary.get("reminders_sent")
+                    or summary.get("handed_to_staff")
+                    or summary.get("failed")
+                ):
+                    logger.info(
+                        "reminder_worker_cycle checked=%s sent=%s handed_to_staff=%s failed=%s",
+                        summary.get("checked", 0),
+                        summary.get("reminders_sent", 0),
+                        summary.get("handed_to_staff", 0),
+                        summary.get("failed", 0),
+                    )
+            except Exception:
+                logger.error(
+                    "reminder_worker_error",
+                    exc_info=True,
+                )
+            finally:
+                last_reminder_run = now
 
 
 def start_retry_worker() -> None:
@@ -690,9 +739,9 @@ def start_retry_worker() -> None:
 
     global _retry_thread
 
-    if not _enabled(
-        "ENABLE_WRITE_RETRY_WORKER",
-        "true",
+    if not (
+        _enabled("ENABLE_WRITE_RETRY_WORKER", "true")
+        or _enabled("ENABLE_REMINDER_WORKER", "true")
     ):
         return
 
@@ -840,6 +889,9 @@ def eval_start_conversation(
                 state,
                 tms_api_key=req.tms_api_key,
                 phone_hash=phone_hash,
+                # Judge hooks intentionally allow isolated runs for the same
+                # AWB; automatic TMS polling uses the atomic AWB-claim path.
+                enforce_awb_unique=False,
             )
 
             db.add_event(
@@ -886,6 +938,9 @@ def eval_start_conversation(
             state,
             tms_api_key=req.tms_api_key,
             phone_hash=phone_hash,
+            # See the opt-out branch above: this is an isolated evaluation
+            # session, not an automatic polling-created conversation.
+            enforce_awb_unique=False,
         )
 
         _append_agent_message(

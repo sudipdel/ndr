@@ -213,31 +213,73 @@ def build_ops_router(
         require_ops_user(request)
         db = get_db()
         rows = db._fetchall(
-            "SELECT status, created_at, updated_at FROM conversations"
+            "SELECT awb, status, created_at, updated_at FROM conversations"
         )
-        contacted = len(rows)
-        resolved_rows = [r for r in rows if r["status"] in {"resolved", "closed"}]
-        rescued_rows = [r for r in rows if r["status"] == "resolved"]
-        handed_rows = [r for r in rows if r["status"] in STAFF_OWNED_STATUSES]
-        opted_out_rows = [r for r in rows if r["status"] == "opted_out"]
+        contacted_awbs = {r["awb"] for r in rows}
+        resolved_awbs = {
+            r["awb"] for r in rows
+            if r["status"] in {"resolved", "closed"}
+        }
+        handed_awbs = {
+            r["awb"] for r in rows
+            if r["status"] in STAFF_OWNED_STATUSES
+        }
+        opted_out_awbs = {
+            r["awb"] for r in rows
+            if r["status"] == "opted_out"
+        }
+
+        # A shipment is rescued only after the TMS confirms a qualifying
+        # delivery-saving action. RTO, opt-out, manual resolution, and a
+        # merely resolved conversation do not count as rescued shipments.
+        rescued_rows = db._fetchall(
+            "SELECT DISTINCT awb FROM writes "
+            "WHERE status = 'done' "
+            "AND action IN ('reattempt', 'address', 'payment-mode')"
+        )
+        rescued_awbs = {r["awb"] for r in rescued_rows} & contacted_awbs
+
+        # Calculate one duration per shipment, even if legacy data contains
+        # more than one conversation row for the same AWB.
+        by_awb: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_awb.setdefault(row["awb"], []).append(row)
 
         durations_min: list[float] = []
-        for r in resolved_rows:
-            t0 = _parse_iso(r.get("created_at"))
-            t1 = _parse_iso(r.get("updated_at"))
-            if t0 and t1 and t1 >= t0:
-                durations_min.append((t1 - t0).total_seconds() / 60.0)
+        for shipment_rows in by_awb.values():
+            starts = [
+                parsed
+                for parsed in (_parse_iso(r.get("created_at")) for r in shipment_rows)
+                if parsed is not None
+            ]
+            completions = [
+                parsed
+                for parsed in (
+                    _parse_iso(r.get("updated_at"))
+                    for r in shipment_rows
+                    if r["status"] in {"resolved", "closed"}
+                )
+                if parsed is not None
+            ]
+            if starts and completions:
+                elapsed = min(completions) - min(starts)
+                if elapsed.total_seconds() >= 0:
+                    durations_min.append(elapsed.total_seconds() / 60.0)
 
-        rescued_pct = round((len(rescued_rows) / contacted) * 100.0, 1) if contacted else 0.0
+        contacted = len(contacted_awbs)
+        rescued_pct = (
+            round((len(rescued_awbs) / contacted) * 100.0, 1)
+            if contacted else 0.0
+        )
         median_ttr = round(statistics.median(durations_min), 1) if durations_min else 0.0
 
         return {
             "contacted": contacted,
-            "resolved": len(resolved_rows),
+            "resolved": len(resolved_awbs),
             "rescued_pct": rescued_pct,
             "median_time_to_resolve_minutes": median_ttr,
-            "handed_to_staff": len(handed_rows),
-            "opted_out": len(opted_out_rows),
+            "handed_to_staff": len(handed_awbs),
+            "opted_out": len(opted_out_awbs),
             "pending_writes": len(db.get_pending_writes()),
         }
 

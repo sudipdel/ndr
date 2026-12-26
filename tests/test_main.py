@@ -875,7 +875,6 @@ def test_conversations_are_isolated(backend):
 
     # Second conversation must remain untouched.
     assert len(messages_second) == 1
-
     assert messages_second[0]["role"] == "agent"
 
     # Verify that neither conversation contains the other's messages.
@@ -884,3 +883,40 @@ def test_conversations_are_isolated(backend):
         for message in messages_first
         for other in messages_second
     )
+
+
+def test_background_worker_runs_due_reminder_processor(monkeypatch):
+    calls = []
+
+    class StopAfterOneCycle:
+        def __init__(self):
+            self.wait_calls = 0
+
+        def wait(self, _seconds):
+            self.wait_calls += 1
+            return self.wait_calls > 1
+
+    stop = StopAfterOneCycle()
+    monkeypatch.setattr(main, "_retry_stop", stop)
+    monkeypatch.setattr(main, "retry_pending_writes_once", lambda: 0)
+    monkeypatch.setattr(main.time, "monotonic", lambda: 1000.0)
+    monkeypatch.setattr(main, "REMINDER_WORKER_INTERVAL_SECONDS", 10)
+
+    def fake_process_due_reminders(database, **kwargs):
+        calls.append((database, kwargs))
+        return {
+            "checked": 0,
+            "reminders_sent": 0,
+            "handed_to_staff": 0,
+            "failed": 0,
+        }
+
+    monkeypatch.setattr(main, "process_due_reminders", fake_process_due_reminders)
+
+    main._retry_worker_loop()
+
+    assert len(calls) == 1
+    assert calls[0][0] is main.db
+    assert calls[0][1]["reminder_delay_minutes"] == main.REMINDER_DELAY_MINUTES
+    assert calls[0][1]["handoff_delay_minutes"] == main.NO_REPLY_HANDOFF_DELAY_MINUTES
+    assert calls[0][1]["batch_size"] == main.REMINDER_BATCH_SIZE

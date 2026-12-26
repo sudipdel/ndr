@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 
 from cryptography.fernet import Fernet
 
+from app import worker
 from app.db import Database
 from app.rules import hash_phone
 from app.worker import (
@@ -370,6 +373,117 @@ def test_polling_skips_invalid_ndr_records(tmp_path):
         assert result["started"] == 1
     finally:
         db.close()
+
+
+def test_concurrent_pollers_cannot_create_duplicate_awb_conversations(tmp_path):
+    shared_path = str(tmp_path / "shared_worker_test.sqlite3")
+    shared_key = Fernet.generate_key()
+    db_one = Database(
+        database_url="",
+        sqlite_path=shared_path,
+        encryption_key=shared_key,
+    )
+    db_two = Database(
+        database_url="",
+        sqlite_path=shared_path,
+        encryption_key=shared_key,
+    )
+    rendezvous = Barrier(2)
+    try:
+        ndr = {
+            "awb": "AWB-CONCURRENT",
+            "brand": "Wakefit",
+            "reason_code": "CUSTOMER_NOT_REACHABLE",
+            "customer": {},
+        }
+
+        def synchronized_start(shipment):
+            # Ensure both pollers pass the optimistic read-before-create check.
+            rendezvous.wait(timeout=5)
+            return _fake_start(shipment)
+
+        def run_poll(index):
+            return poll_open_ndrs(
+                db_one if index == 0 else db_two,
+                FakePollingTMS([ndr]),
+                start_conversation_fn=synchronized_start,
+                tms_api_key="test-key",
+                limit=1,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(run_poll, range(2)))
+
+        assert sum(result["started"] for result in results) == 1
+        assert sum(result["skipped_existing"] for result in results) == 1
+        assert sum(result["failed"] for result in results) == 0
+
+        rows = db_one._fetchall(
+            "SELECT id FROM conversations WHERE awb = ?",
+            ("AWB-CONCURRENT",),
+        )
+        assert len(rows) == 1
+    finally:
+        db_one.close()
+        db_two.close()
+
+
+def test_concurrent_workers_claim_only_one_reminder(tmp_path, monkeypatch):
+    shared_path = str(tmp_path / "shared_reminder_test.sqlite3")
+    shared_key = Fernet.generate_key()
+    db_one = Database(
+        database_url="",
+        sqlite_path=shared_path,
+        encryption_key=shared_key,
+    )
+    db_two = Database(
+        database_url="",
+        sqlite_path=shared_path,
+        encryption_key=shared_key,
+    )
+    rendezvous = Barrier(2)
+    try:
+        db_one.save_conversation(
+            conv_id="c-concurrent-reminder",
+            awb="AWB-REMINDER-RACE",
+            brand="Wakefit",
+            reason_code="CUSTOMER_NOT_REACHABLE",
+            language="english",
+            status="waiting_for_reply",
+            state={"status": "waiting_for_reply", "language": "english"},
+            tms_api_key="test-key",
+        )
+
+        original_claim = worker._claim_and_record_reminder
+
+        def synchronized_claim(*args, **kwargs):
+            # Force both workers to attempt the CAS from the same old state.
+            rendezvous.wait(timeout=5)
+            return original_claim(*args, **kwargs)
+
+        monkeypatch.setattr(worker, "_claim_and_record_reminder", synchronized_claim)
+        now = datetime.now(timezone.utc) + timedelta(minutes=45)
+
+        def run_reminder(database):
+            return send_reminder_if_due(
+                database,
+                "c-concurrent-reminder",
+                now=now,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(run_reminder, (db_one, db_two)))
+
+        assert sorted(result["action"] for result in results) == [
+            "reminder_sent",
+            "skipped",
+        ]
+        assert len(db_one.get_messages("c-concurrent-reminder")) == 1
+        events = db_one.get_events("c-concurrent-reminder")
+        assert [event["event_type"] for event in events] == ["REMINDER_SENT"]
+    finally:
+        db_one.close()
+        db_two.close()
 
 
 def test_reminder_state_persists_after_sending(tmp_path):

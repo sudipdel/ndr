@@ -1,4 +1,3 @@
-
 """Database tests for Dellivery NDR Rescue.
 
 Uses isolated SQLite databases.
@@ -12,7 +11,7 @@ import pytest
 
 from cryptography.fernet import Fernet
 
-from app.db import Database
+from app.db import Database, DuplicateAWBError
 
 
 def make_key() -> str:
@@ -90,6 +89,7 @@ def test_database_ping_and_schema(db):
         "writes",
         "events",
         "opt_outs",
+        "conversation_awb_claims",
     }.issubset(tables)
 
     assert "reason" in db._table_columns("events")
@@ -97,6 +97,65 @@ def test_database_ping_and_schema(db):
     assert "tms_api_key_enc" in db._table_columns(
         "conversations"
     )
+
+
+def test_new_conversation_cannot_claim_an_existing_awb(db):
+    save_conversation(db, conv_id="conv-awb-owner")
+
+    with pytest.raises(DuplicateAWBError):
+        save_conversation(db, conv_id="conv-awb-duplicate")
+
+    rows = db._fetchall(
+        "SELECT id FROM conversations WHERE awb = ?",
+        ("AWB100",),
+    )
+    assert [row["id"] for row in rows] == ["conv-awb-owner"]
+
+
+def test_legacy_duplicate_awbs_are_preserved_and_backfilled(tmp_path):
+    path = str(tmp_path / "legacy-duplicates.sqlite3")
+    key = make_key()
+    first = Database(database_url="", sqlite_path=path, encryption_key=key)
+    save_conversation(first, conv_id="legacy-first")
+    first.save_conversation(
+        conv_id="legacy-second",
+        awb="AWB100",
+        brand="Dellivery",
+        reason_code="CUSTOMER_NOT_REACHABLE",
+        language="english",
+        status="waiting_for_reply",
+        state={"status": "waiting_for_reply", "language": "english", "demo": True},
+        tms_api_key="test-api-key-123",
+        phone_hash="phone-hash-100",
+        enforce_awb_unique=False,
+    )
+    first._execute(
+        "UPDATE conversations SET created_at = ? WHERE id = ?",
+        ("2026-01-01T00:00:00+00:00", "legacy-first"),
+    )
+    first._execute(
+        "UPDATE conversations SET created_at = ? WHERE id = ?",
+        ("2026-01-02T00:00:00+00:00", "legacy-second"),
+    )
+    first._execute("DELETE FROM conversation_awb_claims WHERE awb = ?", ("AWB100",))
+    first.close()
+
+    migrated = Database(database_url="", sqlite_path=path, encryption_key=key)
+    try:
+        # Migration does not delete or rewrite either historical conversation.
+        rows = migrated._fetchall(
+            "SELECT id FROM conversations WHERE awb = ? ORDER BY id",
+            ("AWB100",),
+        )
+        assert {row["id"] for row in rows} == {"legacy-first", "legacy-second"}
+
+        claim = migrated._fetchone(
+            "SELECT conversation_id FROM conversation_awb_claims WHERE awb = ?",
+            ("AWB100",),
+        )
+        assert claim["conversation_id"] == "legacy-first"
+    finally:
+        migrated.close()
 
 
 # ============================================================
@@ -635,3 +694,4 @@ def test_database_survives_restart(tmp_path):
 
     finally:
         second.close()
+

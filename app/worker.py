@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterator
 
-from app.db import Database
+from app.db import Database, DuplicateAWBError
 from app.language import normalize_language
 from app.rules import hash_phone
 
@@ -836,6 +836,14 @@ def _save_polled_conversation_atomic(
             ),
             (conv_id, awb, brand, reason_code, language, status, state_json, encrypted_key, phone_hash, now_iso, now_iso),
         )
+        # The row must exist before its claim row can satisfy the FK. If the
+        # AWB is already claimed, raising rolls the whole transaction back.
+        db._claim_awb_in_transaction(
+            cursor,
+            awb=awb,
+            conv_id=conv_id,
+            created_at=now_iso,
+        )
         if reply:
             cursor.execute(
                 db._sql(
@@ -1018,6 +1026,15 @@ def poll_open_ndrs(
                 awb=awb,
             )
 
+        except DuplicateAWBError:
+            # Another poller (or another conversation-creation path) claimed
+            # this AWB after the optimistic lookup above.
+            summary["skipped_existing"] += 1
+            _safe_log(
+                "poll_skip",
+                reason="concurrent_existing_conversation",
+            )
+
         except Exception:
             summary["failed"] += 1
 
@@ -1088,3 +1105,4 @@ def get_conversation_detail(
         "events": db.get_events(conv_id),
         "writes": writes,
     }
+

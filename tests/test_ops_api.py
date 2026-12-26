@@ -192,7 +192,8 @@ def test_ops_login_metrics_filters_and_no_key_leak(ops_env):
     assert m["contacted"] == 3
     assert m["resolved"] == 1
     assert m["opted_out"] == 1
-    assert m["rescued_pct"] == 33.3
+    # A resolved conversation alone does not prove a shipment was rescued.
+    assert m["rescued_pct"] == 0.0
 
     # Individual filters & case-insensitive substring search
     lst = client.get("/api/ops/conversations?brand=Wakefit&q=awb-101").json()
@@ -211,6 +212,59 @@ def test_ops_login_metrics_filters_and_no_key_leak(ops_env):
 
     detail = client.get("/api/ops/conversations/c-1").json()
     assert "sk_secret_do_not_leak" not in str(detail)
+
+
+def test_metrics_count_successful_rescue_writes_and_unique_awbs(ops_env):
+    client, db = ops_env
+    _login(client)
+
+    # A successful re-attempt is a rescued shipment.
+    db.save_pending_write(
+        write_id="w-reattempt",
+        conv_id="c-1",
+        awb="AWB-101",
+        action="reattempt",
+        body={"date": "2026-12-27", "slot": "morning"},
+        op_id="op-reattempt",
+        state={"status": "resolved", "language": "english"},
+        language="english",
+        conversation_status="resolved",
+    )
+    db.update_write_status("op-reattempt", "done")
+
+    # A completed RTO is a completed resolution, but not a rescued parcel.
+    db.save_pending_write(
+        write_id="w-rto",
+        conv_id="c-2",
+        awb="AWB-202",
+        action="rto",
+        body={},
+        op_id="op-rto",
+        state={"status": "resolved", "language": "hindi"},
+        language="hindi",
+        conversation_status="resolved",
+    )
+    db.update_write_status("op-rto", "done")
+
+    # Simulate a legacy duplicate row. It must not inflate shipment totals.
+    db._execute(
+        """INSERT INTO conversations (
+            id, awb, brand, reason_code, language, status, state_json,
+            tms_api_key_enc, phone_hash, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "c-1-legacy-duplicate", "AWB-101", "Wakefit",
+            "CUSTOMER_NOT_REACHABLE", "english", "waiting_for_reply",
+            '{"status":"waiting_for_reply","language":"english"}',
+            None, None, "2026-12-26T00:00:00+00:00",
+            "2026-12-26T00:00:00+00:00",
+        ),
+    )
+
+    metrics = client.get("/api/ops/metrics").json()
+    assert metrics["contacted"] == 3
+    assert metrics["resolved"] == 2
+    assert metrics["rescued_pct"] == 33.3
 
 
 def test_ops_missing_conversation_returns_404(ops_env):

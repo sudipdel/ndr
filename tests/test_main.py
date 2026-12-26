@@ -756,7 +756,8 @@ def test_opt_out_is_saved_locally_before_tms_success(backend):
         "STOP",
     )
 
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.json()["messages"] == [{"text": "You have been unsubscribed."}]
 
     assert db.is_opted_out(phone_hash) is True
 
@@ -766,116 +767,29 @@ def test_opt_out_is_saved_locally_before_tms_success(backend):
     assert pending[0]["action"] == "opt-out"
 
 
-def test_pending_opt_out_confirmation_on_next_request(backend):
+def test_opt_out_confirmed_once_while_tms_write_is_pending(backend):
 
     client, db, tms = backend
-
     conv_id = start_conversation(client)
+    tms.write_errors.append(TMSError(503, "temporary failure"))
 
-    tms.write_errors.append(
-        TMSError(503, "temporary failure")
-    )
+    first = send_message(client, conv_id, "STOP")
 
-    first = send_message(
-        client,
-        conv_id,
-        "STOP",
-    )
+    assert first.status_code == 200
+    assert first.json()["messages"] == [{"text": "You have been unsubscribed."}]
+    assert len(db.get_pending_writes(conv_id)) == 1
 
-    assert first.status_code == 503
-
-    # Second request should recover the pending remote TMS write,
-    # then deliver the durable confirmation.
-
-    recovered = send_message(
-        client,
-        conv_id,
-        "another message",
-    )
-
-    assert recovered.status_code == 200
-
-    assert recovered.json()["messages"] == [
-        {"text": "You have been unsubscribed."}
-    ]
-
+    # The background worker finishes the write without repeating the message.
+    assert main.retry_pending_writes_once() == 1
     assert db.get_pending_writes(conv_id) == []
 
-    messages = db.get_messages(conv_id)
-
-    confirmations = [
-        m for m in messages
-        if m["role"] == "agent"
-        and m["text"] == "You have been unsubscribed."
-    ]
-
-    assert len(confirmations) == 1
-
-
-def test_background_opt_out_retry_does_not_lose_confirmation(backend):
-
-    client, db, tms = backend
-
-    conv_id = start_conversation(client)
-
-    tms.write_errors.append(
-        TMSError(503, "temporary failure")
-    )
-
-    first = send_message(
-        client,
-        conv_id,
-        "STOP",
-    )
-
-    assert first.status_code == 503
-
-    # Background worker succeeds without an active customer request.
-    completed = main.retry_pending_writes_once()
-
-    assert completed == 1
-
-    assert db.get_pending_writes(conv_id) == []
-
-    conversation = db.get_conversation(conv_id)
-
-    assert conversation["state"]["opt_out_confirmation_pending"] is True
-
-    # The next API request delivers the queued confirmation.
-    recovered = send_message(
-        client,
-        conv_id,
-        "hello",
-    )
-
-    assert recovered.status_code == 200
-
-    assert recovered.json()["messages"] == [
-        {"text": "You have been unsubscribed."}
-    ]
-
-    conversation = db.get_conversation(conv_id)
-
-    assert conversation["state"]["opt_out_confirmation_pending"] is False
-
-    # Subsequent requests cannot consume the confirmation again.
-    second = send_message(
-        client,
-        conv_id,
-        "hello again",
-    )
-
-    assert second.status_code == 200
+    second = send_message(client, conv_id, "hello")
     assert second.json()["messages"] == []
 
-    messages = db.get_messages(conv_id)
-
     confirmations = [
-        m for m in messages
-        if m["role"] == "agent"
-        and m["text"] == "You have been unsubscribed."
+        m for m in db.get_messages(conv_id)
+        if m["role"] == "agent" and m["text"] == "You have been unsubscribed."
     ]
-
     assert len(confirmations) == 1
 
 

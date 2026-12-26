@@ -430,7 +430,7 @@ def _execute_persisted_write_locked(
 
             final_state = dict(state)
 
-            final_state["opt_out_confirmation_pending"] = True
+            final_state["opt_out_confirmation_pending"] = False
 
             db.finish_write(
                 op_id=op_id,
@@ -544,7 +544,7 @@ def _execute_persisted_write_locked(
         final_state = dict(state)
 
         # A durable one-time confirmation is queued.
-        final_state["opt_out_confirmation_pending"] = True
+        final_state["opt_out_confirmation_pending"] = False
 
         success_reply = None
 
@@ -1170,6 +1170,26 @@ def _process_message(
     # --------------------------------------------------------
     # I. EXECUTE TMS WRITE
     # --------------------------------------------------------
+
+    if action == "opt-out":
+        # STOP is honoured locally at once, so confirm it now.
+        # The TMS update is retried in the background if it fails.
+        confirmation = render_template(
+            new_state.get("language") or "english",
+            "opt_out",
+        )
+        _append_agent_message(conv_id, confirmation)
+
+        try:
+            _execute_persisted_write(conv_id, op_id)
+        except Exception:
+            logger.error(
+                "opt_out_write_failed conversation_id=%s",
+                conv_id,
+                exc_info=True,
+            )
+
+        return {"messages": [{"text": confirmation}]}
 
     try:
 

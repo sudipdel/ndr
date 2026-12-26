@@ -408,22 +408,38 @@ def _execute_persisted_write_locked(
 
                 # The local opt-out was saved atomically with the pending
                 # write. Keep the conversation opted out.
+                    if attempts >= 5:
+                        db.update_write_status(
+                            op_id,
+                            "failed",
+                            attempts=attempts,
+                            last_error=safe_error,
+                        )
+                        _record_event(
+                            row,
+                            "TMS_WRITE_FAILED",
+                            detail="opt-out",
+                            reason="local opt-out remains active; remote TMS failed after 5 retries",
+                        )
+                        return False, None
 
-                db.update_write_status(
-                    op_id,
-                    "pending",
-                    attempts=attempts,
-                    last_error=safe_error,
-                )
+                    db.update_write_status(
+                        op_id,
+                        "pending",
+                        attempts=attempts,
+                        last_error=safe_error,
+                    )
 
-                _record_event(
-                    row,
-                    "TMS_WRITE_PENDING",
-                    detail="opt-out",
-                    reason="local opt-out is active; remote TMS write will be retried",
-                )
+                    if attempts <= 1:
+                        _record_event(
+                            row,
+                            "TMS_WRITE_PENDING",
+                            detail="opt-out",
+                            reason="local opt-out is active; remote TMS write will be retried",
+                        )
 
-                return False, None
+                    return False, None
+
 
             # Permanent TMS rejection:
             # Local suppression remains active. Queue confirmation.

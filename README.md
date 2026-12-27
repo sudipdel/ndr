@@ -394,5 +394,7 @@ ndr/
 ├── tests/                # Automated tests by component
 ├── .env.example          # Safe environment-variable template
 ├── .gitignore
+├── ARCHITECTURE.md
+├── README.md
 └── requirements.txt
 ```
